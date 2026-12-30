@@ -1,27 +1,7 @@
 // Copyright 2025 the Invalidation Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Builder-based drain API.
-//!
-//! This API is intended for embedders who need more control than the
-//! convenience drain helpers provide (e.g. determinism, targeted drains,
-//! scratch reuse, and explainability hooks).
-//!
-//! The key idea is that drain behavior is configured via a small builder, and
-//! only the selected options impose additional trait bounds:
-//!
-//! - Default order: `Any` (no `Ord` bound).
-//! - Deterministic order: opt in via [`DrainBuilder::deterministic`] (requires `K: Ord + DenseKey`).
-//!
-//! Reach for `DrainBuilder` when the one-shot helpers are too narrow:
-//!
-//! - `drain_sorted` for “all currently invalidated keys”
-//! - `drain_affected_sorted` for “roots plus dependents”
-//! - `DrainBuilder` when you also need targeted scope, deterministic ordering,
-//!   scratch reuse, or trace capture
-//!
-//! `DrainBuilder` is intentionally additive: the extra trait bounds and work
-//! only appear for the capabilities you opt into.
+//! Shared configuration and execution for topological drains.
 
 use alloc::vec::Vec;
 use core::hash::Hash;
@@ -138,7 +118,10 @@ where
 
 /// A builder that configures and performs a drain.
 ///
-/// Construct this via [`InvalidationTracker::drain`](crate::InvalidationTracker::drain).
+/// Start with [`InvalidationTracker::drain`](crate::InvalidationTracker::drain)
+/// or [`DrainBuilder::new`] for a standalone graph and set. Combine expansion,
+/// scope, ordering, scratch reuse and tracing before calling `run()`.
+/// Only [`deterministic`](Self::deterministic) requires `K: Ord`.
 ///
 /// # Targeted drains
 ///
@@ -182,7 +165,39 @@ impl<'d, 'g, K> DrainBuilder<'d, 'g, 'd, K, AnyOrder>
 where
     K: Copy + Eq + Hash + DenseKey,
 {
-    pub(crate) fn new(
+    /// Configures a drain for one channel of a standalone set and graph.
+    ///
+    /// By default, `run()` takes only the marked keys in dependency order.
+    /// Use [`affected`](Self::affected) to expand their dependents. Dropping
+    /// the iterator restores any keys it has yet to yield.
+    ///
+    /// For a tracker, start with [`InvalidationTracker::drain`](crate::InvalidationTracker::drain)
+    /// so affected drains also follow its cascades and cross-channel edges.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use invalidation::{Channel, CycleHandling, DrainBuilder, InvalidationGraph, InvalidationSet};
+    ///
+    /// let layout = Channel::new(0);
+    /// let mut graph = InvalidationGraph::<u32>::new();
+    /// graph.add_dependency(3, 1, layout, CycleHandling::Error).unwrap();
+    /// graph.add_dependency(2, 1, layout, CycleHandling::Error).unwrap();
+    /// let mut pending = InvalidationSet::new();
+    /// pending.mark(1, layout);
+    /// pending.mark(9, layout);
+    ///
+    /// let work: Vec<_> = DrainBuilder::new(&mut pending, &graph, layout)
+    ///     .affected()
+    ///     .within_keys(&[1, 2, 3])
+    ///     .deterministic()
+    ///     .run()
+    ///     .collect();
+    /// assert_eq!(work, [1, 2, 3]);
+    /// assert!(pending.is_invalidated(9, layout));
+    /// ```
+    #[must_use]
+    pub fn new(
         invalidated: &'d mut InvalidationSet<K>,
         graph: &'g InvalidationGraph<K>,
         channel: Channel,
@@ -762,6 +777,28 @@ mod tests {
     use crate::trace::OneParentRecorder;
 
     const LAYOUT: Channel = Channel::new(0);
+
+    #[test]
+    fn standalone_drain_restores_unyielded_work_in_its_channel() {
+        let paint = Channel::new(1);
+        let mut graph = InvalidationGraph::<u32>::new();
+        graph
+            .add_dependency(2, 1, LAYOUT, CycleHandling::Error)
+            .unwrap();
+        let mut pending = InvalidationSet::new();
+        pending.mark(1, LAYOUT);
+        pending.mark(1, paint);
+
+        let mut drain = DrainBuilder::new(&mut pending, &graph, LAYOUT)
+            .affected()
+            .run();
+        assert_eq!(drain.next(), Some(1));
+        drop(drain);
+        assert!(!pending.is_invalidated(1, LAYOUT));
+        assert!(pending.is_invalidated(2, LAYOUT));
+        assert!(pending.is_invalidated(1, paint));
+        assert!(!pending.is_invalidated(2, paint));
+    }
 
     #[test]
     fn within_keys_does_not_clear_outside_roots() {

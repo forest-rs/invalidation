@@ -44,7 +44,7 @@ fn main() {
         "lazy propagation should defer transitive work until drain time"
     );
 
-    let affected: Vec<_> = lazy.drain_affected_sorted(LAYOUT).collect();
+    let affected: Vec<_> = lazy.drain(LAYOUT).affected().run().collect();
     assert_eq!(
         affected,
         vec![1, 2, 3],

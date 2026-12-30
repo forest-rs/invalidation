@@ -123,8 +123,8 @@ impl<K: Copy + Eq + Hash> InvalidationBatch<K> {
 ///
 /// - [`InvalidationTracker`](crate::InvalidationTracker): Coordinator for graph,
 ///   set, cascade, and cross-channel workflows.
-/// - [`drain_sorted`](crate::drain_sorted): Drain a [`InvalidationSet`] in topological order given a graph.
-/// - [`drain_affected_sorted`](crate::drain_affected_sorted): Drain affected keys (roots + dependents), useful with [`LazyPolicy`](crate::LazyPolicy).
+/// - [`DrainBuilder::new`](crate::DrainBuilder::new): Configure a topological
+///   drain with a standalone graph, optionally expanding lazy roots.
 pub struct InvalidationSet<K>
 where
     K: Copy + Eq + Hash,

@@ -9,9 +9,10 @@ downstream work dirty, then process that work in a clear dependency order.
 
 Most applications should start with `InvalidationTracker`. It coordinates the
 dependency graph, invalidated keys, channel cascades, cross-channel edges, and
-drain entry points. Lower-level pieces such as `InvalidationGraph`,
-`InvalidationSet`, and `DrainBuilder` are available when an embedder already
-owns part of that coordination.
+drain entry points. Use `tracker.drain(channel)` to configure a
+`DrainBuilder`. If you manage a standalone graph and set, start with
+`DrainBuilder::new(&mut invalidated, &graph, channel)`. Both builders
+combine expansion, scope, ordering, scratch reuse and tracing.
 
 ## Quick Start
 
@@ -26,7 +27,7 @@ tracker.add_dependency(3, 2, LAYOUT).unwrap();
 
 tracker.mark_with(1, LAYOUT, &EagerPolicy);
 
-let ordered: Vec<_> = tracker.drain_sorted(LAYOUT).collect();
+let ordered: Vec<_> = tracker.drain(LAYOUT).run().collect();
 assert_eq!(ordered, vec![1, 2, 3]);
 ```
 
@@ -35,8 +36,8 @@ assert_eq!(ordered, vec![1, 2, 3]);
 | Goal | Use |
 | --- | --- |
 | Mark and eagerly propagate one changed key | `InvalidationTracker::mark_with` + `EagerPolicy` |
-| Mark roots now and expand affected work later | `LazyPolicy` + `drain_affected_sorted` |
-| Process work in dependency order | `drain_sorted` |
+| Mark roots now and expand affected work later | `LazyPolicy` + `tracker.drain(channel).affected().run()` |
+| Process marked keys in dependency order | `tracker.drain(channel).run()` |
 | Check marks during your own traversal | `drain_into` with an `InvalidationBatch` |
 | Break ties deterministically | `tracker.drain(channel).deterministic().run()` |
 | Limit a drain to part of the graph | `DrainBuilder::within_keys` or `DrainBuilder::within_dependencies_of` |
@@ -69,7 +70,7 @@ When you own the traversal order, use `drain_into(channel, &mut batch)`
 and test `batch.contains(key)` as you visit each key. All current marks
 transfer immediately. Skipped keys are discarded when you drop or reuse the
 batch. Marks made during traversal remain pending for the next pass.
-Use `drain_affected_sorted` instead if you need to expand lazy roots.
+To expand lazy roots, use `.affected().run()` on a drain builder.
 
 Each `drain_into` swaps the channel's storage with the batch's, even when
 the channel is empty. To preallocate both buffers, pair
@@ -91,8 +92,7 @@ Runnable examples:
 - Edge direction matters: `add_dependency(a, b, ...)` means `a` depends on `b`.
 - `mark` is a direct mark plus same-key cascades; use `mark_with` for graph
   propagation and cross-channel edges.
-- `LazyPolicy` should usually be paired with affected drains, not
-  `drain_sorted`.
+- With `LazyPolicy`, call `.affected()` before `.run()` to include dependents.
 - Graph edges require compact, unique, stable dense indices. Distinct arena
   generations must not share an index while both remain in related state;
   intern the complete key when needed. Drains also support sparse isolated keys.

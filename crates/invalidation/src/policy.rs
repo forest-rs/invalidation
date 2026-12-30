@@ -272,28 +272,20 @@ impl EagerPolicy {
 /// `LazyPolicy` does not propagate invalidation at mark time. Only the
 /// explicitly marked key is added to the invalidation set. To process all affected
 /// keys (marked roots + their transitive dependents), use
-/// [`drain_affected_sorted`](crate::drain_affected_sorted) or
-/// [`InvalidationTracker::drain_affected_sorted`](crate::InvalidationTracker::drain_affected_sorted)
-/// at drain time.
+/// [`DrainBuilder::affected`](crate::DrainBuilder::affected) before `.run()`.
+/// The default drain visits only marked keys.
 ///
 /// This is useful when many marks happen in succession and you want to
 /// avoid redundant traversals. The tradeoff is that [`InvalidationSet::is_invalidated`]
 /// will not reflect transitive invalidation state; only the explicitly marked
 /// roots are in the invalidation set.
 ///
-/// # Important
-///
-/// - Use [`drain_affected_sorted`](crate::drain_affected_sorted) (not `drain_sorted`)
-///   to correctly process all affected keys when using `LazyPolicy`.
-/// - Using `drain_sorted` with `LazyPolicy` will only process the marked roots,
-///   not their dependents.
-///
 /// # Example
 ///
 /// ```
 /// use invalidation::{
-///     Channel, CycleHandling, InvalidationGraph, InvalidationSet, LazyPolicy, PropagationPolicy,
-///     drain_affected_sorted,
+///     Channel, CycleHandling, DrainBuilder, InvalidationGraph, InvalidationSet, LazyPolicy,
+///     PropagationPolicy,
 /// };
 ///
 /// const LAYOUT: Channel = Channel::new(0);
@@ -312,8 +304,10 @@ impl EagerPolicy {
 /// assert!(invalidated.is_invalidated(1, LAYOUT));
 /// assert!(!invalidated.is_invalidated(2, LAYOUT));
 ///
-/// // Use drain_affected_sorted to expand and process all affected keys
-/// let affected: Vec<_> = drain_affected_sorted(&mut invalidated, &graph, LAYOUT).collect();
+/// let affected: Vec<_> = DrainBuilder::new(&mut invalidated, &graph, LAYOUT)
+///     .affected()
+///     .run()
+///     .collect();
 /// assert_eq!(affected, vec![1, 2, 3]); // All affected keys in topological order
 /// ```
 #[derive(Copy, Clone, Debug, Default)]
