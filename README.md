@@ -37,6 +37,7 @@ assert_eq!(ordered, vec![1, 2, 3]);
 | Mark and eagerly propagate one changed key | `InvalidationTracker::mark_with` + `EagerPolicy` |
 | Mark roots now and expand affected work later | `LazyPolicy` + `drain_affected_sorted` |
 | Process work in dependency order | `drain_sorted` |
+| Check marks during your own traversal | `drain_into` with an `InvalidationBatch` |
 | Break ties deterministically | `tracker.drain(channel).deterministic().run()` |
 | Limit a drain to part of the graph | `DrainBuilder::within_keys` or `DrainBuilder::within_dependencies_of` |
 | Cascade one key across channels | `InvalidationTracker::add_cascade` |
@@ -61,8 +62,18 @@ requested number of distinct keys does not grow either table.
 For a known batch of pending work, use
 `tracker.reserve_invalidated(channel, additional)` or the standalone
 `InvalidationSet::reserve(channel, additional)`. Reservation does not mark
-keys or advance the invalidation generation. Clearing and draining retain
-this capacity for later batches.
+keys or advance the invalidation generation. Clearing, sorted drains and
+`InvalidationSet::drain` retain the channel's capacity.
+
+When you own the traversal order, use `drain_into(channel, &mut batch)`
+and test `batch.contains(key)` as you visit each key. All current marks
+transfer immediately. Skipped keys are discarded when you drop or reuse the
+batch. Marks made during traversal remain pending for the next pass.
+Use `drain_affected_sorted` instead if you need to expand lazy roots.
+
+Each `drain_into` swaps the channel's storage with the batch's, even when
+the channel is empty. To preallocate both buffers, pair
+`tracker.reserve_invalidated(channel, n)` with `InvalidationBatch::with_capacity(n)`.
 
 ## Examples
 

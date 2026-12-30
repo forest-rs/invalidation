@@ -166,6 +166,10 @@
 //!
 //! ## Choosing a Drain Function
 //!
+//! - [`InvalidationTracker::drain_into`] / [`InvalidationSet::drain_into`]:
+//!   Take all current marks immediately into a reusable [`InvalidationBatch`]
+//!   and check membership in your own traversal order. Skipped keys are not
+//!   restored. This does not expand lazy roots.
 //! - [`drain_sorted`] / [`InvalidationTracker::drain_sorted`]: Drain exactly the keys
 //!   that are currently marked invalidated, in topological order.
 //! - [`drain_affected_sorted`] / [`InvalidationTracker::drain_affected_sorted`]:
@@ -247,6 +251,6 @@ pub use graph::{AddDependency, CycleError, CycleHandling, DependencyChanges, Inv
 pub use intern::InternId;
 pub use policy::{EagerPolicy, LazyPolicy, PropagationPolicy};
 pub use scratch::TraversalScratch;
-pub use set::InvalidationSet;
+pub use set::{InvalidationBatch, InvalidationSet};
 pub use trace::{InvalidationCause, InvalidationTrace, OneParentRecorder};
 pub use tracker::{DrainedChannels, InvalidationTracker, MarkReport};

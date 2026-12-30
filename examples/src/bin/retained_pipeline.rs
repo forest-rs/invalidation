@@ -3,7 +3,7 @@
 
 //! Model retained UI-style phase invalidation on node IDs.
 
-use invalidation::{Channel, InvalidationTracker, LazyPolicy};
+use invalidation::{Channel, InvalidationBatch, InvalidationTracker, LazyPolicy};
 
 const SELECTOR_INPUTS: Channel = Channel::new(0);
 const STYLE: Channel = Channel::new(1);
@@ -93,6 +93,31 @@ fn main() {
         "surface work includes the cascaded button and label and the anchored tooltip"
     );
 
+    // The painter owns its traversal order. All paint marks are ready now
+    // because the affected arrange drain already expanded the lazy roots.
+    let mut paint = InvalidationBatch::new();
+    tracker.drain_into(PAINT, &mut paint);
+    let mut painted = Vec::new();
+    for node in [BUTTON, LABEL, TOOLTIP] {
+        if paint.contains(node) {
+            painted.push(node);
+            if node == BUTTON {
+                // An animated button needs another frame.
+                tracker.mark(BUTTON, PAINT);
+            }
+        }
+    }
+    assert_eq!(painted, [BUTTON, LABEL], "only arranged nodes need paint");
+    assert!(
+        tracker.is_invalidated(BUTTON, PAINT),
+        "animation requested another frame"
+    );
+    assert!(
+        !tracker.is_invalidated(LABEL, PAINT),
+        "the label was painted once"
+    );
+
     println!("arrange work: {arrange_work:?}");
     println!("surface work: {surface_work:?}");
+    println!("painted: {painted:?}");
 }

@@ -15,6 +15,7 @@ The crate is centered on a small set of building blocks:
 - `EagerPolicy` and `LazyPolicy` for propagation strategy
 - `InvalidationTracker` for coordinated graph, set, cascade, and cross-channel workflows
 - `DrainBuilder` and deterministic drain helpers for ordered processing
+- `InvalidationBatch` for membership checks during a traversal you control
 
 It intentionally does not own recomputation, caching, or scheduling. Those
 remain in your application.
@@ -43,9 +44,10 @@ assert_eq!(ordered, vec![1, 2, 3]);
 - dependency: `A depends on B` means `B` must be processed before `A`
 - invalidated root: a key you explicitly mark invalidated
 - affected key: an invalidated root or one of its transitive dependents
-- drain: consume invalidated work in dependency order; a key leaves the
-  invalidated set once a drain yields it, and keys a drain does not yield
-  (it was stopped early, or stalled on a cycle) stay invalidated
+- sorted drain: yield work in dependency order and restore unyielded keys
+  when the iterator is dropped
+- batch: take all current marks from one channel for membership checks in
+  your own traversal order
 
 ## Choosing The Main API
 
@@ -75,8 +77,18 @@ requested number of distinct keys does not grow either table.
 For a known batch of pending work, use
 `tracker.reserve_invalidated(channel, additional)` or the standalone
 `InvalidationSet::reserve(channel, additional)`. Reservation does not mark
-keys or advance the invalidation generation. Clearing and draining retain
-this capacity for later batches.
+keys or advance the invalidation generation. Clearing, sorted drains and
+`InvalidationSet::drain` retain the channel's capacity.
+
+When you own the traversal order, use `drain_into(channel, &mut batch)`
+and test `batch.contains(key)` as you visit each key. All current marks
+transfer immediately. Skipped keys are discarded when you drop or reuse the
+batch. Marks made during traversal remain pending for the next pass.
+Use `drain_affected_sorted` instead if you need to expand lazy roots.
+
+Each `drain_into` swaps the channel's storage with the batch's, even when
+the channel is empty. To preallocate both buffers, pair
+`tracker.reserve_invalidated(channel, n)` with `InvalidationBatch::with_capacity(n)`.
 
 ## Eager vs Lazy
 
