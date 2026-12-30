@@ -115,7 +115,8 @@ where
     }
 }
 
-/// What [`InvalidationTracker::mark_with`] marked.
+/// Work performed by [`InvalidationTracker::mark_with`],
+/// [`InvalidationTracker::mark_many_with`] or [`InvalidationTracker::mark_with_trace`].
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MarkReport {
@@ -125,9 +126,12 @@ pub struct MarkReport {
     pub newly_invalidated: usize,
     /// The channels in which at least one key became invalidated.
     pub channels: ChannelSet,
-    /// How many `(key, channel)` pairs the closure propagated from: the root,
-    /// and each cascade or cross-channel target not already covered by an
-    /// earlier step. `1` when no cascade or cross-channel edge was followed.
+    /// Number of `(key, channel)` pairs from which propagation started.
+    /// These include input roots and cascade or cross-channel targets.
+    /// Duplicate pairs count once. With [`EagerPolicy`](crate::EagerPolicy),
+    /// a root already reached as a dependent in this call adds no step.
+    /// An empty input takes zero steps. A single root without cascades or
+    /// cross-channel edges takes one.
     pub steps: usize,
     /// How many dependents the closure walked, across all steps. With a
     /// policy that marks all dependents (see
@@ -887,6 +891,7 @@ where
     ///
     /// let report = tracker.mark_many_with([(1, LAYOUT), (2, LAYOUT)], &EagerPolicy);
     /// assert_eq!(report.newly_invalidated, 3);
+    /// assert_eq!(report.steps, 2, "both independent roots start propagation");
     /// assert_eq!(report.keys_scanned, 1, "3 is walked once, not once per root");
     /// ```
     pub fn mark_many_with<P>(
@@ -3055,6 +3060,20 @@ mod tests {
         assert_eq!(report.newly_invalidated, 2 * n as usize + 1);
         // Every dependent is walked once in all, whatever order the steps run.
         assert!(report.keys_scanned <= 2 * n as usize, "{report:?}");
+    }
+
+    #[test]
+    fn mark_many_counts_only_roots_that_start_propagation() {
+        let mut tracker = InvalidationTracker::<u32>::new();
+        tracker.add_dependency(2, 1, LAYOUT).unwrap();
+        assert_eq!(tracker.mark_many_with([], &EagerPolicy).steps, 0);
+        let roots = [(1, LAYOUT), (1, LAYOUT), (2, LAYOUT), (3, LAYOUT)];
+        let report = tracker.mark_many_with(roots, &EagerPolicy);
+        assert_eq!(report.steps, 2, "1 covers 2, and 3 starts its own step");
+        assert_eq!(report.newly_invalidated, 3);
+        let again = tracker.mark_many_with(roots, &LazyPolicy);
+        assert_eq!(again.steps, 3, "each distinct lazy root starts a step");
+        assert!(again.is_noop());
     }
 
     #[test]
