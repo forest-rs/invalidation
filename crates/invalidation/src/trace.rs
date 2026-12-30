@@ -111,8 +111,19 @@ impl<K: Copy> InvalidationCause<K> {
 pub trait InvalidationTrace<K> {
     /// Called when `(key, channel)` is reached because of `cause`.
     ///
-    /// `newly_invalidated` indicates whether the pair was newly inserted into
-    /// the invalidation set, or was already invalidated.
+    /// During marking and propagation, `newly_invalidated` is true when
+    /// the pair was added to the pending invalidation set.
+    ///
+    /// [`Affected drains`](crate::DrainBuilder::trace) report expansion
+    /// before the iterator yields any keys. The flag depends on the cause.
+    ///
+    /// - `Root` or `Dependency` means first inclusion in this drain's work.
+    ///   A pending root reports true, then false if reached again through
+    ///   a dependency.
+    /// - `Cascade` or `CrossChannel` means a new insertion into pending
+    ///   state, just as during marking.
+    ///
+    /// The flag does not tell you whether the caller processed the key.
     fn record(
         &mut self,
         key: K,

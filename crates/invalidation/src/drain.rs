@@ -703,14 +703,10 @@ where
 
 /// Creates a topologically sorted drain of all affected keys, while recording a trace.
 ///
-/// This is a lazy-friendly explainability helper: it records one plausible
-/// cause edge for each affected key **during** the drain-time expansion step.
-///
-/// Like [`drain_affected_sorted`], this takes the channel's keys and returns a
-/// drain over: roots ∪ transitive dependents.
-///
-/// The trace is best-effort: when a key is reachable from multiple roots or via
-/// multiple paths, this records the first path discovered by the traversal.
+/// Like [`drain_affected_sorted`], this expands pending roots to include
+/// transitive dependents. [`InvalidationTrace::record`] reports discoveries
+/// during expansion, before iteration. Use [`OneParentRecorder`](crate::OneParentRecorder)
+/// to keep one cause per affected key.
 pub fn drain_affected_sorted_with_trace<'a, K, T>(
     invalidated: &'a mut InvalidationSet<K>,
     graph: &'a InvalidationGraph<K>,

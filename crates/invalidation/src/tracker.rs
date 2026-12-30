@@ -1236,8 +1236,9 @@ where
 
     /// Drains all affected keys in topological order, while recording a trace.
     ///
-    /// This is a convenience wrapper around
-    /// [`drain_affected_sorted_with_trace`](crate::drain_affected_sorted_with_trace).
+    /// Equivalent to `self.drain(channel).affected().trace(scratch, trace).run()`.
+    /// The trace includes work passed to other channels. See
+    /// [`InvalidationTrace::record`] for the meaning of its discovery flag.
     pub fn drain_affected_sorted_with_trace<T>(
         &mut self,
         channel: Channel,
@@ -2957,6 +2958,56 @@ mod tests {
             "the retained key repaints too"
         );
         assert!(tracker.is_invalidated(2, PAINT));
+    }
+
+    #[test]
+    fn affected_trace_distinguishes_discovery_from_new_pending_marks() {
+        use InvalidationCause::{Cascade, CrossChannel, Dependency, Root};
+
+        #[derive(Default)]
+        struct Events(Vec<(u32, Channel, InvalidationCause<u32>, bool)>);
+
+        impl InvalidationTrace<u32> for Events {
+            fn record(
+                &mut self,
+                key: u32,
+                channel: Channel,
+                cause: InvalidationCause<u32>,
+                new: bool,
+            ) {
+                self.0.push((key, channel, cause, new));
+            }
+        }
+
+        let mut tracker = InvalidationTracker::new();
+        tracker.add_dependency(2, 1, LAYOUT).unwrap();
+        tracker.add_dependency(3, 2, LAYOUT).unwrap();
+        tracker.add_cascade(LAYOUT, PAINT).unwrap();
+        tracker.add_cross_dependency(3, LAYOUT, 4, PAINT).unwrap();
+        tracker.mark(1, LAYOUT);
+        tracker.mark(2, LAYOUT);
+
+        let mut events = Events::default();
+        let mut scratch = TraversalScratch::new();
+        let drain = tracker.drain_affected_sorted_with_trace(LAYOUT, &mut scratch, &mut events);
+        // The trace describes expansion even if the caller never iterates.
+        drop(drain);
+        assert!(events.0.contains(&(2, LAYOUT, Root, true)));
+        assert!(
+            events
+                .0
+                .contains(&(2, LAYOUT, Dependency { key: 1 }, false))
+        );
+        assert!(events.0.contains(&(3, LAYOUT, Dependency { key: 2 }, true)));
+        let cascade = Cascade { channel: LAYOUT };
+        assert!(events.0.contains(&(2, PAINT, cascade, false)));
+        assert!(events.0.contains(&(3, PAINT, cascade, true)));
+        let cross = CrossChannel {
+            key: 3,
+            channel: LAYOUT,
+        };
+        assert!(events.0.contains(&(4, PAINT, cross, true)));
+        assert!(tracker.is_invalidated(3, LAYOUT));
     }
 
     #[test]

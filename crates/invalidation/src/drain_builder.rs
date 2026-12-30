@@ -353,9 +353,10 @@ where
 
     /// Records a best-effort explanation while expanding affected keys.
     ///
-    /// This records **one plausible cause path** (a spanning forest): when a
-    /// key is reachable via multiple roots or paths, the first discovered path
-    /// wins.
+    /// Expansion happens when the drain is built. A sink can observe several
+    /// causes for a key. See [`InvalidationTrace::record`] for how to interpret
+    /// the discovery flag. [`OneParentRecorder`](crate::OneParentRecorder)
+    /// keeps the first cause it sees for each pair.
     ///
     /// This also configures scratch reuse; you do not need to call
     /// [`DrainBuilder::scratch`] separately.
