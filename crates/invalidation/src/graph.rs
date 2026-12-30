@@ -154,11 +154,11 @@ pub enum CycleHandling {
     Error,
     /// Silently ignore the dependency if it would create a cycle.
     Ignore,
-    /// Allow cycles (skip cycle detection entirely).
+    /// Allow cycles by skipping reachability checks.
     ///
-    /// This is useful when the caller guarantees no cycles, or when cycles
-    /// are intentionally allowed. This has a small performance benefit as
-    /// no reachability check is performed.
+    /// [`InvalidationGraph::add_dependency`] still drops a dependency from
+    /// a key to itself and returns [`AddDependency::CycleIgnored`]. Channel
+    /// cascades must also remain acyclic.
     Allow,
 }
 
@@ -325,7 +325,8 @@ where
     /// - [`CycleHandling::DebugAssert`]: Panics in debug builds, ignores in release.
     /// - [`CycleHandling::Error`]: Returns `Err(CycleError)`.
     /// - [`CycleHandling::Ignore`]: Silently ignores the dependency.
-    /// - [`CycleHandling::Allow`]: Skips cycle detection entirely.
+    /// - [`CycleHandling::Allow`]: Skips reachability checks but returns
+    ///   [`AddDependency::CycleIgnored`] when `from == to`.
     ///
     /// # Returns
     ///
@@ -1425,6 +1426,11 @@ mod tests {
 
         let result = graph.add_dependency(1, 1, LAYOUT, CycleHandling::Error);
         assert_eq!(result.unwrap_err().path, vec![(1, LAYOUT)]);
+        assert_eq!(
+            graph.add_dependency(1, 1, LAYOUT, CycleHandling::Allow),
+            Ok(AddDependency::CycleIgnored)
+        );
+        assert!(graph.is_empty());
     }
 
     #[test]
