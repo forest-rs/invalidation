@@ -182,49 +182,60 @@ where
     /// Returns a shortest chain along which invalidating `start` invalidates
     /// `goal`, from `start` to `goal` inclusive, if there is one.
     ///
-    /// The search skips channels from which `goal`'s channel is unreachable.
+    /// When checking a proposed cascade, require the chain to use that rule.
+    /// An existing cycle may give a shorter path that bypasses it.
     pub(crate) fn flow_path(
         &self,
         start: (K, Channel),
         goal: (K, Channel),
+        required_cascade: Option<(Channel, Channel)>,
     ) -> Option<Vec<(K, Channel)>> {
         if !self.reach.reaches(start.1, goal.1) {
             return None;
         }
-        let mut reached_from: HashMap<(K, Channel), (K, Channel)> = HashMap::new();
+        if let Some((from, to)) = required_cascade
+            && (!self.reach.reaches(start.1, from) || !self.reach.reaches(to, goal.1))
+        {
+            return None;
+        }
+        // Reaching a pair before the required step must not suppress a
+        // second visit after it. Ordinary searches only use the true state.
+        let start = (start, required_cascade.is_none());
+        let mut reached_from = HashMap::new();
         let mut frontier = VecDeque::new();
         reached_from.insert(start, start);
         frontier.push_back(start);
 
         while let Some(current) = frontier.pop_front() {
-            if current == goal {
+            let ((key, channel), satisfied) = current;
+            if satisfied && current.0 == goal {
                 let mut path = alloc::vec![goal];
-                let mut pair = goal;
-                while pair != start {
-                    pair = reached_from[&pair];
-                    path.push(pair);
+                let mut step = current;
+                while step != start {
+                    step = reached_from[&step];
+                    path.push(step.0);
                 }
                 path.reverse();
                 return Some(path);
             }
-            let (key, channel) = current;
-            let mut visit = |next: (K, Channel)| {
+            let mut visit = |next: (K, Channel), used_cascade: bool| {
                 if !self.reach.reaches(next.1, goal.1) {
                     return;
                 }
+                let next = (next, satisfied || used_cascade);
                 if let Entry::Vacant(entry) = reached_from.entry(next) {
                     entry.insert(current);
                     frontier.push_back(next);
                 }
             };
             for dependent in self.graph.dependents(key, channel) {
-                visit((dependent, channel));
+                visit((dependent, channel), false);
             }
             for to in self.cascade.direct_cascades_from(channel) {
-                visit((key, to));
+                visit((key, to), required_cascade == Some((channel, to)));
             }
             for next in self.cross.dependents(key, channel) {
-                visit(next);
+                visit(next, false);
             }
         }
 
@@ -266,6 +277,27 @@ mod tests {
     }
 
     #[test]
+    fn required_cascade_can_reach_a_pair_already_seen_on_a_shorter_path() {
+        let graph = InvalidationGraph::<u32>::new();
+        let mut cascade = ChannelCascade::new();
+        cascade.add_cascade(L, P).unwrap();
+        let mut cross = CrossChannelEdges::new();
+        cross.add_edge(1, L, 2, S);
+        cross.add_edge(1, P, 2, S);
+        let reach = ChannelReach::new(&cascade, &cross);
+        let rules = Rules {
+            graph: &graph,
+            cascade: &cascade,
+            cross: &cross,
+            reach: &reach,
+        };
+        assert_eq!(
+            rules.flow_path((1, L), (2, S), Some((L, P))),
+            Some(alloc::vec![(1, L), (1, P), (2, S)])
+        );
+    }
+
+    #[test]
     fn flow_path_follows_all_three_kinds_of_rule() {
         let mut graph = InvalidationGraph::<u32>::new();
         graph.add_dependency(2, 1, L, CycleHandling::Error).unwrap();
@@ -282,10 +314,13 @@ mod tests {
         };
 
         assert_eq!(
-            rules.flow_path((1, L), (7, S)),
+            rules.flow_path((1, L), (7, S), None),
             Some(alloc::vec![(1, L), (2, L), (2, P), (7, S)])
         );
-        assert_eq!(rules.flow_path((7, S), (1, L)), None);
-        assert_eq!(rules.flow_path((1, L), (1, L)), Some(alloc::vec![(1, L)]));
+        assert_eq!(rules.flow_path((7, S), (1, L), None), None);
+        assert_eq!(
+            rules.flow_path((1, L), (1, L), None),
+            Some(alloc::vec![(1, L)])
+        );
     }
 }
