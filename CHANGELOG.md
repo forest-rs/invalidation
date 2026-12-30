@@ -21,6 +21,10 @@ You can find its changes [documented below](#031-2026-11-01).
   to preallocate both buffers exchanged by each drain. Existing
   callers need no changes. Switch from `drain_sorted` only if consuming every
   mark immediately, without dependency ordering or restoration on drop, is intended.
+- `DrainBuilder::new(&mut invalidated, &graph, channel)` lets standalone
+  graph and set users combine expansion, scope, ordering, scratch reuse
+  and tracing. Existing drain helpers remain available. Use
+  `tracker.drain(channel)` for tracker-managed cross-channel rules.
 
 ### Fixed
 

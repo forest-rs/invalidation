@@ -58,7 +58,7 @@ use crate::trace::{InvalidationCause, InvalidationTrace};
 /// tracker.mark(1, PAINT);
 ///
 /// // Drain in topological order: 1, 2, 3
-/// let order: Vec<_> = tracker.drain_sorted(LAYOUT).collect();
+/// let order: Vec<_> = tracker.drain(LAYOUT).run().collect();
 /// assert_eq!(order, vec![1, 2, 3]);
 /// ```
 ///
@@ -67,7 +67,7 @@ use crate::trace::{InvalidationCause, InvalidationTrace};
 /// - [`InvalidationGraph`] and [`InvalidationSet`]: Lower-level primitives.
 /// - [`ChannelCascade`] and [`CrossChannelEdges`]: Cross-channel coordination.
 /// - [`EagerPolicy`](crate::EagerPolicy) and [`LazyPolicy`](crate::LazyPolicy): Built-in propagation strategies.
-/// - [`drain_sorted`](crate::drain_sorted) and [`drain_affected_sorted`](crate::drain_affected_sorted): Free-function drain helpers.
+/// - [`Self::drain`]: Configure a [`DrainBuilder`] with the tracker's rules.
 #[derive(Clone)]
 pub struct InvalidationTracker<K>
 where

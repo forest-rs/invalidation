@@ -61,7 +61,7 @@
 //! tracker.mark(1, PAINT);
 //!
 //! // Drain in topological order: 1, 2, 3
-//! for key in tracker.drain_sorted(LAYOUT) {
+//! for key in tracker.drain(LAYOUT).run() {
 //!     let _ = key;
 //! }
 //! ```
@@ -73,8 +73,8 @@
 //! - Use [`InvalidationGraph`] plus [`InvalidationSet`] separately if your
 //!   embedder already owns propagation or scheduling policy and just wants the
 //!   primitives.
-//! - Use [`DrainBuilder`] when you need deterministic drains, targeted drains,
-//!   scratch reuse, or tracing.
+//! - Configure a [`DrainBuilder`] with [`InvalidationTracker::drain`] or,
+//!   for a standalone graph and set, [`DrainBuilder::new`].
 //! - Use [`intern::Interner`] when your natural keys are not already compact
 //!   `Copy` identifiers.
 //!
@@ -125,7 +125,8 @@
 //!
 //! ```rust
 //! use invalidation::{
-//!     Channel, CycleHandling, InvalidationGraph, InvalidationSet, EagerPolicy, PropagationPolicy,
+//!     Channel, CycleHandling, DrainBuilder, EagerPolicy, InvalidationGraph, InvalidationSet,
+//!     PropagationPolicy,
 //! };
 //!
 //! const LAYOUT: Channel = Channel::new(0);
@@ -147,6 +148,13 @@
 //! assert!(invalidated.is_invalidated(1, LAYOUT));
 //! assert!(invalidated.is_invalidated(2, LAYOUT));
 //! assert!(invalidated.is_invalidated(3, LAYOUT));
+//!
+//! let work: Vec<_> = DrainBuilder::new(&mut invalidated, &graph, LAYOUT)
+//!     .within_dependencies_of(2)
+//!     .run()
+//!     .collect();
+//! assert_eq!(work, [1, 2]);
+//! assert!(invalidated.is_invalidated(3, LAYOUT));
 //! ```
 //!
 //! ## Propagation Policies
@@ -155,27 +163,26 @@
 //!
 //! - [`EagerPolicy`]: Immediately marks all transitive dependents when a key
 //!   is marked invalidated. Use this when you need to know the full invalidation set
-//!   immediately after marking. Use with [`InvalidationTracker::drain_sorted`].
-//! - [`LazyPolicy`]: Only marks the key itself at mark time; no propagation
-//!   occurs. Use [`InvalidationTracker::drain_affected_sorted`] to expand and process
-//!   all affected keys at drain time; the tracker's drain also follows the
+//!   immediately after marking. Drain with `tracker.drain(channel).run()`.
+//! - [`LazyPolicy`]: Defer same-channel dependency expansion until
+//!   `tracker.drain(channel).affected().run()`. The tracker's affected drain follows the
 //!   cascades and cross-channel edges of the keys it drains, marking their
 //!   targets as roots, so drain a channel before the channels it feeds.
 //!
 //! You can implement [`PropagationPolicy`] for custom strategies.
 //!
-//! ## Choosing a Drain Function
+//! ## Choosing a Drain
 //!
+//! - [`DrainBuilder`] yields marked keys in dependency order by default.
+//!   Use [`affected`](DrainBuilder::affected) to include dependents. Combine
+//!   scope, deterministic ordering, scratch reuse and tracing before `run()`.
+//!   The iterator restores unyielded keys on drop.
+//! - [`drain_sorted`] and [`drain_affected_sorted`] remain available as
+//!   shortcuts for the two common modes.
 //! - [`InvalidationTracker::drain_into`] / [`InvalidationSet::drain_into`]:
 //!   Take all current marks immediately into a reusable [`InvalidationBatch`]
 //!   and check membership in your own traversal order. Skipped keys are not
 //!   restored. This does not expand lazy roots.
-//! - [`drain_sorted`] / [`InvalidationTracker::drain_sorted`]: Drain exactly the keys
-//!   that are currently marked invalidated, in topological order.
-//! - [`drain_affected_sorted`] / [`InvalidationTracker::drain_affected_sorted`]:
-//!   Expand the invalidation set to include all transitive dependents before draining.
-//! - [`DrainBuilder`]: Configure ordering, scope, scratch reuse, and tracing in
-//!   one place.
 //!
 //! ## Cycle Detection
 //!
@@ -208,8 +215,7 @@
 //! - [`InvalidationTracker::mark`] does not follow graph dependents or
 //!   cross-channel edges; [`InvalidationTracker::mark_with`] is the usual
 //!   full-closure marking API.
-//! - [`LazyPolicy`] is usually paired with affected drains, not plain
-//!   [`drain_sorted`].
+//! - With [`LazyPolicy`], call [`DrainBuilder::affected`] to include dependents.
 //! - Graph edges require compact, unique, stable [`DenseKey`] indices. Arena
 //!   generations must not alias while both remain in related state; intern the
 //!   complete key when needed. Drains also support sparse isolated keys.

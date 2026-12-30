@@ -14,7 +14,7 @@ The crate is centered on a small set of building blocks:
 - `InvalidationSet` for accumulated invalidated keys
 - `EagerPolicy` and `LazyPolicy` for propagation strategy
 - `InvalidationTracker` for coordinated graph, set, cascade, and cross-channel workflows
-- `DrainBuilder` and deterministic drain helpers for ordered processing
+- `DrainBuilder` for dependency order, deterministic tie-breaking and scope
 - `InvalidationBatch` for membership checks during a traversal you control
 
 It intentionally does not own recomputation, caching, or scheduling. Those
@@ -33,7 +33,7 @@ tracker.add_dependency(3, 2, LAYOUT).unwrap();
 
 tracker.mark_with(1, LAYOUT, &EagerPolicy);
 
-let ordered: Vec<_> = tracker.drain_sorted(LAYOUT).collect();
+let ordered: Vec<_> = tracker.drain(LAYOUT).run().collect();
 assert_eq!(ordered, vec![1, 2, 3]);
 ```
 
@@ -55,8 +55,10 @@ assert_eq!(ordered, vec![1, 2, 3]);
   invalidation state, channel cascades, and cross-channel edges.
 - Use `InvalidationGraph` plus `InvalidationSet` separately if your embedder
   already owns propagation or scheduling policy and only wants the primitives.
-- Use `DrainBuilder` when you need deterministic ordering, targeted drains,
-  scratch reuse, or tracing.
+- Configure a `DrainBuilder` with `tracker.drain(channel)` or, for a standalone
+  graph and set, `DrainBuilder::new(&mut invalidated, &graph, channel)`.
+  Combine expansion, scope, ordering, scratch reuse and tracing before
+  calling `.run()`. Only the tracker supplies cross-channel rules.
 - Use `intern::Interner` when your natural keys are strings or other non-`Copy`
   values.
 
@@ -84,7 +86,7 @@ When you own the traversal order, use `drain_into(channel, &mut batch)`
 and test `batch.contains(key)` as you visit each key. All current marks
 transfer immediately. Skipped keys are discarded when you drop or reuse the
 batch. Marks made during traversal remain pending for the next pass.
-Use `drain_affected_sorted` instead if you need to expand lazy roots.
+To expand lazy roots, use `.affected().run()` on a drain builder.
 
 Each `drain_into` swaps the channel's storage with the batch's, even when
 the channel is empty. To preallocate both buffers, pair
@@ -94,9 +96,10 @@ the channel is empty. To preallocate both buffers, pair
 
 Two workflows are intentionally first-class:
 
-- `EagerPolicy`: propagate immediately at mark time, then use `drain_sorted`.
-- `LazyPolicy`: mark only roots at change time, then expand with
-  `drain_affected_sorted` or `DrainBuilder::affected`. A tracker's affected
+- With `EagerPolicy`, propagate at mark time and call
+  `tracker.drain(channel).run()`.
+- With `LazyPolicy`, mark roots and then expand with
+  `tracker.drain(channel).affected().run()`. A tracker's affected
   drain also follows the cascades and cross-channel edges of the keys it
   drains, marking their targets as roots, so drain a channel before the
   channels it feeds, and drain those with affected drains too.
@@ -118,7 +121,7 @@ lazy.add_dependency(3, 2, LAYOUT).unwrap();
 lazy.mark_with(1, LAYOUT, &LazyPolicy);
 assert!(!lazy.invalidated().is_invalidated(3, LAYOUT));
 
-let ordered: Vec<_> = lazy.drain_affected_sorted(LAYOUT).collect();
+let ordered: Vec<_> = lazy.drain(LAYOUT).affected().run().collect();
 assert_eq!(ordered, vec![1, 2, 3]);
 ```
 
@@ -220,7 +223,7 @@ let mut tracker = InvalidationTracker::new();
 tracker.add_dependency(button, stylesheet, STYLE).unwrap();
 tracker.mark_with(stylesheet, STYLE, &LazyPolicy);
 
-let affected: Vec<_> = tracker.drain_affected_sorted(STYLE).collect();
+let affected: Vec<_> = tracker.drain(STYLE).affected().run().collect();
 assert_eq!(affected, vec![stylesheet, button]);
 ```
 
@@ -229,7 +232,7 @@ assert_eq!(affected, vec![stylesheet, button]);
 - `add_dependency(a, b, ...)` means `a` depends on `b`, not the reverse.
 - `mark` does not follow graph dependents or cross-channel edges; use
   `mark_with` for the usual full-closure update path.
-- `LazyPolicy` and `drain_sorted` are usually the wrong pair.
+- With `LazyPolicy`, call `.affected()` before `.run()` to include dependents.
 - Graph edges require compact, unique, stable dense indices. Distinct arena
   generations must not share an index while both remain in related state;
   intern the complete key when needed. Drains also support sparse isolated keys.

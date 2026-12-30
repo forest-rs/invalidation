@@ -3,9 +3,8 @@
 
 //! Topologically sorted drain iterator.
 //!
-//! For more advanced drain workflows (determinism, targeted drains, tracing,
-//! scratch reuse), prefer the builder-based API via
-//! [`InvalidationTracker::drain`](crate::InvalidationTracker::drain) / [`DrainBuilder`].
+//! Configure drains with [`InvalidationTracker::drain`](crate::InvalidationTracker::drain)
+//! or [`DrainBuilder::new`] for a standalone graph and set.
 
 use alloc::collections::BinaryHeap;
 use alloc::collections::VecDeque;

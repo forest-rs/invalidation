@@ -20,7 +20,7 @@ fn main() {
 
     tracker.mark_with(1, LAYOUT, &EagerPolicy);
 
-    let ordered: Vec<_> = tracker.drain_sorted(LAYOUT).collect();
+    let ordered: Vec<_> = tracker.drain(LAYOUT).run().collect();
     assert_eq!(
         ordered,
         vec![1, 2, 3],
