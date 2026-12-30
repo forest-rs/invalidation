@@ -185,14 +185,14 @@
 //! - `DebugAssert` (default): Panic in debug builds, ignore in release.
 //! - `Error`: Return `Err(CycleError)` if a cycle would be created.
 //! - `Ignore`: Silently ignore the dependency.
-//! - `Allow`: Skip cycle detection entirely.
+//! - `Allow`: Skip reachability checks. The graph still ignores self-dependencies.
 //!
-//! An [`InvalidationTracker`] also catches cycles that run through channel
-//! cascades and cross-channel edges, with the same handling: in
+//! An [`InvalidationTracker`] also checks for cycles across channels in
 //! [`add_dependency`](InvalidationTracker::add_dependency),
 //! [`add_cross_dependency`](InvalidationTracker::add_cross_dependency) (which
 //! returns [`CrossCycleError`]), and
-//! [`add_cascade`](InvalidationTracker::add_cascade). Such a cycle would make
+//! [`add_cascade`](InvalidationTracker::add_cascade). Cascades alone must
+//! always be acyclic. A cycle through a cross-channel edge would make
 //! each affected drain mark work for the next one. A cheap channel-level check
 //! rules most of them out, so cross-channel edges that only lead downstream
 //! cost almost nothing to check. [`ChannelCascade`] and [`CrossChannelEdges`]
