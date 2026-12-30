@@ -13,6 +13,73 @@ use crate::channel::{Channel, ChannelNames, ChannelSet};
 /// Maximum number of channels supported (64).
 const MAX_CHANNELS: usize = 64;
 
+/// An owned, unordered snapshot of the keys drained from one channel.
+///
+/// Reuse a batch with [`InvalidationTracker::drain_into`](crate::InvalidationTracker::drain_into)
+/// when the caller already has a traversal order and only needs membership
+/// checks. Later marks and removals do not change the snapshot. Dropping the
+/// batch or replacing it never restores unprocessed keys.
+#[derive(Debug)]
+pub struct InvalidationBatch<K> {
+    keys: HashSet<K>,
+}
+
+impl<K: Copy + Eq + Hash> Default for InvalidationBatch<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K: Copy + Eq + Hash> InvalidationBatch<K> {
+    /// Creates an empty batch without allocating.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            keys: HashSet::new(),
+        }
+    }
+
+    /// Creates an empty batch with room for at least `capacity` keys.
+    ///
+    /// The first drain gives this storage to the channel. To preallocate
+    /// both buffers, also call [`InvalidationSet::reserve`] or
+    /// [`InvalidationTracker::reserve_invalidated`](crate::InvalidationTracker::reserve_invalidated)
+    /// before marking the first keys.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the requested storage exceeds addressable capacity.
+    #[must_use]
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            keys: HashSet::with_capacity(capacity),
+        }
+    }
+
+    /// Returns whether the snapshot contains `key`.
+    #[must_use]
+    pub fn contains(&self, key: K) -> bool {
+        self.keys.contains(&key)
+    }
+
+    /// Returns the number of distinct keys in this snapshot.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Returns whether the snapshot is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Visits the keys in unspecified order without consuming the snapshot.
+    pub fn iter(&self) -> impl Iterator<Item = K> + '_ {
+        self.keys.iter().copied()
+    }
+}
+
 /// Accumulated invalidated keys per channel with operation generation tracking.
 ///
 /// `InvalidationSet` maintains a set of invalidated keys for each channel, along with a
@@ -94,7 +161,9 @@ where
     ///
     /// Existing marks and other channels are unchanged. This does not advance
     /// [`generation`](Self::generation), since reservation changes no
-    /// invalidation state. Clearing or draining the channel retains capacity.
+    /// invalidation state. [`clear`](Self::clear) and [`drain`](Self::drain)
+    /// retain capacity. [`drain_into`](Self::drain_into) exchanges it with
+    /// the batch's capacity, even when the channel is empty.
     ///
     /// # Panics
     ///
@@ -187,7 +256,9 @@ where
 
     /// Drains and returns the invalidated keys for the given channel.
     ///
-    /// After this call, the channel will have no invalidated keys.
+    /// Dropping the iterator discards any remaining keys. Use
+    /// [`drain_into`](Self::drain_into) for a snapshot that can outlive the
+    /// borrow of the set.
     #[inline]
     pub fn drain(&mut self, channel: Channel) -> impl Iterator<Item = K> + '_ {
         self.generation = self.generation.wrapping_add(1);
@@ -204,6 +275,21 @@ where
             self.generation = self.generation.wrapping_add(1);
         }
         removed
+    }
+
+    /// Replaces `batch` with the keys currently marked in `channel`.
+    ///
+    /// Clears the previous snapshot and swaps its storage with the channel.
+    /// All keys leave the channel immediately, even if the batch is dropped
+    /// without reading it.
+    /// This advances the operation generation once, even for an empty channel.
+    pub fn drain_into(&mut self, channel: Channel, batch: &mut InvalidationBatch<K>) {
+        batch.keys.clear();
+        core::mem::swap(
+            &mut self.channels[channel.index() as usize],
+            &mut batch.keys,
+        );
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// Clears all invalidated keys in the given channel.
@@ -296,6 +382,51 @@ mod tests {
 
     const LAYOUT: Channel = Channel::new(0);
     const PAINT: Channel = Channel::new(1);
+
+    #[test]
+    fn preallocated_batch_and_channel_exchange_storage_without_growing() {
+        let mut set = InvalidationSet::new();
+        let mut batch = InvalidationBatch::with_capacity(64);
+        set.reserve(LAYOUT, 32);
+        let mut channel_capacity = set.channels[LAYOUT.index() as usize].capacity();
+        let mut batch_capacity = batch.keys.capacity();
+        assert!(batch_capacity >= 64);
+        for start in [0, 32, 64] {
+            for key in start..start + 32 {
+                set.mark(key, LAYOUT);
+            }
+            set.drain_into(LAYOUT, &mut batch);
+            assert_eq!(batch.len(), 32);
+            assert_eq!(batch.keys.capacity(), channel_capacity);
+            assert_eq!(
+                set.channels[LAYOUT.index() as usize].capacity(),
+                batch_capacity
+            );
+            core::mem::swap(&mut channel_capacity, &mut batch_capacity);
+        }
+    }
+
+    #[test]
+    fn batch_reuses_capacity_and_replaces_the_previous_snapshot() {
+        let mut set = InvalidationSet::new();
+        let mut batch = InvalidationBatch::new();
+        set.reserve(LAYOUT, 32);
+        let capacity = set.channels[LAYOUT.index() as usize].capacity();
+        set.mark(1, LAYOUT);
+        set.mark(1, PAINT);
+        let generation = set.generation();
+        set.drain_into(LAYOUT, &mut batch);
+        assert_eq!(set.generation(), generation + 1);
+        assert!(set.is_invalidated(1, PAINT));
+        assert_eq!(batch.keys.capacity(), capacity);
+        assert_eq!(batch.iter().collect::<Vec<_>>(), [1]);
+
+        set.drain_into(LAYOUT, &mut batch);
+        assert_eq!(set.generation(), generation + 2);
+        assert!(batch.is_empty());
+        assert_eq!(set.channels[LAYOUT.index() as usize].capacity(), capacity);
+        assert!(!set.has_invalidated(LAYOUT));
+    }
 
     #[test]
     fn reservation_preserves_marks_generation_and_other_channels() {

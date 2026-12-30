@@ -13,6 +13,15 @@ You can find its changes [documented below](#031-2026-11-01).
 
 ## [Unreleased]
 
+### Added
+
+- Added `InvalidationBatch` and `drain_into` on `InvalidationTracker` and
+  `InvalidationSet` for callers that already own the traversal order.
+  Use `InvalidationBatch::with_capacity` alongside `reserve_invalidated`
+  to preallocate both buffers exchanged by each drain. Existing
+  callers need no changes. Switch from `drain_sorted` only if consuming every
+  mark immediately, without dependency ordering or restoration on drop, is intended.
+
 ## [0.3.1][] (2026-11-01)
 
 This release has an [MSRV][] of 1.88. Existing 0.3.0 callers need no changes.

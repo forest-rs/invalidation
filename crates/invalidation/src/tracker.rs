@@ -19,7 +19,7 @@ use crate::graph::{
 };
 use crate::policy::PropagationPolicy;
 use crate::scratch::TraversalScratch;
-use crate::set::InvalidationSet;
+use crate::set::{InvalidationBatch, InvalidationSet};
 use crate::trace::{InvalidationCause, InvalidationTrace};
 
 /// Coordinates graph dependencies, invalidation state, and cross-channel rules.
@@ -347,8 +347,9 @@ where
     /// Forwards to [`InvalidationSet::reserve`] without marking keys,
     /// propagating invalidation, or advancing [`generation`](Self::generation).
     /// Reserve each affected channel separately when using cascades or
-    /// cross-channel edges. Graph storage is reserved by
-    /// [`reserve_keys`](Self::reserve_keys) instead.
+    /// cross-channel edges. If you use [`Self::drain_into`], also preallocate
+    /// the replacement buffer with [`InvalidationBatch::with_capacity`].
+    /// For graph storage, use [`reserve_keys`](Self::reserve_keys).
     ///
     /// # Panics
     ///
@@ -1265,6 +1266,37 @@ where
         )
     }
 
+    /// Takes the currently marked keys in one channel as an unordered batch.
+    ///
+    /// Use this for membership checks during a traversal you control. This
+    /// neither expands dependents nor follows cascades or cross-channel edges.
+    /// With [`LazyPolicy`](crate::LazyPolicy), use [`Self::drain_affected_sorted`]
+    /// if you need the full affected set. For dependency order and restoration
+    /// of unyielded keys on drop, use [`Self::drain_sorted`].
+    ///
+    /// All marks transfer immediately, even if the batch is never inspected.
+    /// Reusing the batch discards its previous contents and gives its storage
+    /// to the selected channel, even if it is empty. New marks, including
+    /// repeated marks of the same key, remain pending on the tracker.
+    /// This advances [`Self::generation`] once.
+    ///
+    /// ```
+    /// use invalidation::{Channel, InvalidationBatch, InvalidationTracker};
+    ///
+    /// let layout = Channel::new(0);
+    /// let mut tracker = InvalidationTracker::<u32>::new();
+    /// let mut batch = InvalidationBatch::new();
+    /// tracker.mark(1, layout);
+    /// tracker.drain_into(layout, &mut batch);
+    /// assert!(batch.contains(1));
+    /// assert!(!tracker.has_invalidated(layout));
+    /// tracker.mark(1, layout);
+    /// assert!(tracker.is_invalidated(1, layout));
+    /// ```
+    pub fn drain_into(&mut self, channel: Channel, batch: &mut InvalidationBatch<K>) {
+        self.invalidated.drain_into(channel, batch);
+    }
+
     /// Clears all invalidated keys in the given channel.
     pub fn clear(&mut self, channel: Channel) {
         self.invalidated.clear(channel);
@@ -1803,6 +1835,48 @@ mod tests {
         assert!(!tracker.graph().dependents(1, LAYOUT).any(|_| true));
         assert!(!tracker.is_invalidated(2, LAYOUT));
         assert!(tracker.is_invalidated(1, LAYOUT));
+    }
+
+    #[test]
+    fn a_partial_batch_traversal_never_restores_or_consumes_later_marks() {
+        let mut tracker = InvalidationTracker::<u32>::new();
+        tracker.mark(1, LAYOUT);
+        tracker.mark(2, LAYOUT);
+        {
+            let mut batch = InvalidationBatch::new();
+            tracker.drain_into(LAYOUT, &mut batch);
+            tracker.remove_key(1);
+            assert!(batch.contains(1));
+            tracker.mark(1, LAYOUT);
+            assert!(batch.contains(2));
+        }
+        assert!(tracker.is_invalidated(1, LAYOUT));
+        assert!(!tracker.is_invalidated(2, LAYOUT));
+    }
+
+    #[test]
+    fn draining_a_batch_keeps_new_marks_and_does_not_expand_dependencies() {
+        let mut tracker = InvalidationTracker::<u32>::new();
+        let mut batch = InvalidationBatch::default();
+        tracker.add_dependency(2, 1, LAYOUT).unwrap();
+        tracker.add_cascade(LAYOUT, PAINT).unwrap();
+        tracker.mark(1, LAYOUT);
+        tracker.mark(3, LAYOUT);
+        tracker.drain_into(LAYOUT, &mut batch);
+
+        assert_eq!(batch.len(), 2);
+        assert!(batch.contains(1) && batch.contains(3));
+        assert!(!batch.contains(2));
+        assert!(!tracker.has_invalidated(LAYOUT));
+        assert!(tracker.is_invalidated(1, PAINT));
+
+        tracker.mark(1, LAYOUT);
+        tracker.mark(4, LAYOUT);
+        assert!(!batch.contains(4));
+        tracker.drain_into(LAYOUT, &mut batch);
+        assert_eq!(batch.len(), 2);
+        assert!(batch.contains(1) && batch.contains(4));
+        assert!(!batch.contains(3));
     }
 
     #[test]
