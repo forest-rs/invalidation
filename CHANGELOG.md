@@ -8,29 +8,41 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 # Changelog
 
-The latest published Invalidation release is [0.3.1](#031-2026-11-01) which was released on 2026-11-01.
-You can find its changes [documented below](#031-2026-11-01).
+The latest Invalidation release is [0.3.2](#032-2026-12-30), dated 2026-12-30.
+You can find its changes [documented below](#032-2026-12-30).
 
 ## [Unreleased]
 
+## [0.3.2][] (2026-12-30)
+
+This release has an [MSRV][] of 1.88. Existing 0.3.1 callers need no changes.
+
 ### Added
 
-- Added `InvalidationBatch` and `drain_into` on `InvalidationTracker` and
-  `InvalidationSet` for callers that already own the traversal order.
-  Use `InvalidationBatch::with_capacity` alongside `reserve_invalidated`
-  to preallocate both buffers exchanged by each drain. Existing
-  callers need no changes. Switch from `drain_sorted` only if consuming every
-  mark immediately, without dependency ordering or restoration on drop, is intended.
+- `InvalidationTracker::drain_into` and `InvalidationSet::drain_into` transfer
+  one channel's current marks into a reusable `InvalidationBatch`. Check
+  membership in your own traversal order while recording new marks for the
+  next pass. The transfer is immediate and skips dependency expansion,
+  sorting, and restoration on drop. Pair `InvalidationBatch::with_capacity`
+  with `reserve_invalidated` to preallocate both buffers. ([#22][] by [@waywardmonkeys][])
 - `DrainBuilder::new(&mut invalidated, &graph, channel)` lets standalone
   graph and set users combine expansion, scope, ordering, scratch reuse
   and tracing. Existing drain helpers remain available. Use
-  `tracker.drain(channel)` for tracker-managed cross-channel rules.
+  `tracker.drain(channel)` for tracker-managed cross-channel rules. ([#23][] by [@waywardmonkeys][])
+
+### Changed
+
+- The minimum `hashbrown` version is now 0.17.2, which fixes an overflow
+  in hash table probing. ([#21][] by [@waywardmonkeys][])
+- Clarified how affected drains report first discoveries, how
+  `MarkReport::steps` counts multiple roots, and how the graph handles
+  self-dependencies under `CycleHandling::Allow`. ([#23][] by [@waywardmonkeys][])
 
 ### Fixed
 
 - `InvalidationTracker::add_cascade` now rejects a cross-channel cycle only
   when it uses the proposed cascade. A cycle previously permitted with
-  `CycleHandling::Allow` could cause an unrelated cascade to be rejected.
+  `CycleHandling::Allow` could cause an unrelated cascade to be rejected. ([#23][] by [@waywardmonkeys][])
 
 ## [0.3.1][] (2026-11-01)
 
@@ -272,10 +284,14 @@ This is the initial release.
 
 [#2]: https://github.com/forest-rs/invalidation/pull/2
 [#20]: https://github.com/forest-rs/invalidation/pull/20
+[#21]: https://github.com/forest-rs/invalidation/pull/21
+[#22]: https://github.com/forest-rs/invalidation/pull/22
+[#23]: https://github.com/forest-rs/invalidation/pull/23
 
 [@waywardmonkeys]: https://github.com/waywardmonkeys
 
-[Unreleased]: https://github.com/forest-rs/invalidation/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/forest-rs/invalidation/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/forest-rs/invalidation/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/forest-rs/invalidation/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/forest-rs/invalidation/releases/tag/v0.3.0
 [0.2.0]: https://github.com/forest-rs/invalidation/releases/tag/v0.2.0
