@@ -22,6 +22,12 @@ You can find its changes [documented below](#031-2026-11-01).
   callers need no changes. Switch from `drain_sorted` only if consuming every
   mark immediately, without dependency ordering or restoration on drop, is intended.
 
+### Fixed
+
+- `InvalidationTracker::add_cascade` now rejects a cross-channel cycle only
+  when it uses the proposed cascade. A cycle previously permitted with
+  `CycleHandling::Allow` could cause an unrelated cascade to be rejected.
+
 ## [0.3.1][] (2026-11-01)
 
 This release has an [MSRV][] of 1.88. Existing 0.3.0 callers need no changes.

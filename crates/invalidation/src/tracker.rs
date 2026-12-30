@@ -556,26 +556,25 @@ where
         if !reach.reaches_crossing(to, from) {
             return Ok(true);
         }
-        // Any cycle runs through a cross-channel edge; look for one that
-        // comes back to its own source.
+        // A new cycle must use a cross-channel edge and this cascade.
+        // Keep the candidate active during the search because a cycle
+        // can use the rule at more than one key.
         let rules = Rules {
             graph: &self.graph,
             cascade: &self.cascade,
             cross: &self.cross_channel,
             reach,
         };
-        let cycle = self.cross_channel.edges().find_map(|(source, target)| {
-            rules.flow_path(target, source).map(|mut flow| {
-                flow.insert(0, source);
-                flow
-            })
-        });
+        let cycle = self
+            .cross_channel
+            .edges()
+            .find_map(|(source, target)| rules.flow_path(target, source, Some((from, to))));
         let Some(cycle) = cycle else {
             return Ok(true);
         };
         let _ = self.cascade.remove_cascade(from, to);
         self.reach = None;
-        Err(cascade_cycle_error(from, to, &cycle))
+        Err(cascade_cycle_error(from, to, cycle))
     }
 
     /// Removes a channel cascade rule.
@@ -778,7 +777,7 @@ where
             cross: &self.cross_channel,
             reach: self.reach.as_ref().expect("just computed"),
         }
-        .flow_path(start, goal)
+        .flow_path(start, goal, None)
     }
 
     /// Like [`flow`](Self::flow) between two pairs in `channel`, but only
@@ -1509,31 +1508,25 @@ where
     }
 }
 
-/// Builds the error for a cascade `from -> to` that would close `cycle`, a
-/// chain of pairs that starts and ends at the same pair.
-fn cascade_cycle_error<K>(from: Channel, to: Channel, cycle: &[(K, Channel)]) -> CascadeCycleError {
-    // The channels the cycle passes through, once each in a row. The cycle
-    // starts and ends at the same pair, so drop the repeated end.
-    let mut channels: Vec<Channel> = Vec::new();
-    for &(_, channel) in &cycle[..cycle.len() - 1] {
-        if channels.last() != Some(&channel) {
-            channels.push(channel);
-        }
-    }
-    if channels.len() > 1 && channels.first() == channels.last() {
-        channels.pop();
-    }
-    // Start just after the new cascade's step, so that the path runs from
-    // `to` back to `from` as for a cycle among cascades.
-    let n = channels.len();
-    if let Some(i) = (0..n).find(|&i| channels[i] == from && channels[(i + 1) % n] == to) {
-        channels.rotate_left((i + 1) % n);
-    }
-    CascadeCycleError {
-        from,
-        to,
-        path: channels,
-    }
+/// The cross-channel edge goes from the last pair back to the first.
+/// Start the error path just after the proposed same-key cascade, before
+/// discarding key identity. A cross edge may connect the same two channels.
+fn cascade_cycle_error<K: Eq>(
+    from: Channel,
+    to: Channel,
+    mut cycle: Vec<(K, Channel)>,
+) -> CascadeCycleError {
+    let step = cycle
+        .windows(2)
+        .position(|pair| {
+            let (a, b) = (&pair[0], &pair[1]);
+            a.0 == b.0 && a.1 == from && b.1 == to
+        })
+        .expect("cycle search required the proposed cascade");
+    cycle.rotate_left(step + 1);
+    let mut path: Vec<_> = cycle.into_iter().map(|(_, channel)| channel).collect();
+    path.dedup();
+    CascadeCycleError { from, to, path }
 }
 
 /// Runs `policy` on `(key, channel)`, reporting to the trace when there is one.
@@ -3303,6 +3296,37 @@ mod tests {
             tracker.add_cross_dependency(2, PAINT, 3, Channel::new(2)),
             Ok(AddDependency::AlreadyPresent)
         );
+    }
+
+    #[test]
+    fn cascade_ignores_an_unrelated_permitted_cycle() {
+        let mut tracker = InvalidationTracker::<u32>::with_cycle_handling(CycleHandling::Error);
+        tracker.add_cross_dependency(1, LAYOUT, 1, PAINT).unwrap();
+        tracker
+            .add_cross_dependency_with(1, PAINT, 1, LAYOUT, CycleHandling::Allow)
+            .unwrap();
+
+        let style = Channel::new(3);
+        // The channels can reach each other, but the keys cannot get back
+        // to their starting pair. The only cycle is the one allowed above.
+        tracker
+            .add_cross_dependency(2, COMPOSITE, 3, style)
+            .unwrap();
+        assert_eq!(tracker.add_cascade(style, COMPOSITE), Ok(true));
+        tracker.mark(3, style);
+        assert!(tracker.is_invalidated(3, COMPOSITE));
+    }
+
+    #[test]
+    fn cascade_can_close_a_cycle_at_two_different_keys() {
+        let mut tracker = InvalidationTracker::<u32>::with_cycle_handling(CycleHandling::Error);
+        tracker.add_cross_dependency(1, PAINT, 2, LAYOUT).unwrap();
+        tracker.add_cross_dependency(2, PAINT, 1, LAYOUT).unwrap();
+        let err = tracker.add_cascade(LAYOUT, PAINT).unwrap_err();
+        assert_eq!(err.path, [PAINT, LAYOUT, PAINT, LAYOUT]);
+        assert!(tracker.cascade().is_empty());
+        tracker.remove_cross_dependency(2, PAINT, 1, LAYOUT);
+        assert_eq!(tracker.add_cascade(LAYOUT, PAINT), Ok(true));
     }
 
     #[test]
