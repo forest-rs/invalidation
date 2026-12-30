@@ -8,8 +8,8 @@ use std::hint::black_box;
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use invalidation::intern::Interner;
 use invalidation::{
-    Channel, CycleHandling, EagerPolicy, InvalidationGraph, InvalidationSet, InvalidationTracker,
-    LazyPolicy, TraversalScratch, drain_sorted,
+    Channel, CycleHandling, EagerPolicy, InvalidationBatch, InvalidationGraph, InvalidationSet,
+    InvalidationTracker, LazyPolicy, TraversalScratch, drain_sorted,
 };
 
 const LAYOUT: Channel = Channel::new(0);
@@ -286,6 +286,51 @@ fn roots_repeating(unique_roots: u32, marks: u32) -> impl Iterator<Item = u32> {
     (0..marks).map(move |i| i % unique_roots)
 }
 
+fn bench_caller_order(c: &mut Criterion) {
+    // Each frame marks every nth node, detaches the marks, then probes them
+    // in scene order. Both paths leave the tracker free for next-frame marks.
+    const NODES: u32 = 4096;
+    let mut group = c.benchmark_group("caller_order");
+    group.sample_size(20);
+    group.throughput(Throughput::Elements(u64::from(NODES)));
+    for stride in [1, 16] {
+        let marks = (0..NODES).step_by(stride);
+        let mut tracker = InvalidationTracker::new();
+        tracker.reserve_invalidated(PAINT, marks.len());
+        let mut batch = InvalidationBatch::with_capacity(marks.len());
+        let mut copy = InvalidationSet::new();
+        copy.reserve(PAINT, marks.len());
+
+        group.bench_function(BenchmarkId::new("copy_marks", marks.len()), |b| {
+            b.iter(|| {
+                for key in marks.clone() {
+                    tracker.mark(key, PAINT);
+                }
+                copy.clear(PAINT);
+                for key in tracker.invalidated().iter(PAINT) {
+                    copy.mark(key, PAINT);
+                }
+                tracker.clear(PAINT);
+                black_box(
+                    (0..NODES)
+                        .filter(|&k| copy.is_invalidated(k, PAINT))
+                        .count(),
+                )
+            });
+        });
+        group.bench_function(BenchmarkId::new("drain_into", marks.len()), |b| {
+            b.iter(|| {
+                for key in marks.clone() {
+                    tracker.mark(key, PAINT);
+                }
+                tracker.drain_into(PAINT, &mut batch);
+                black_box((0..NODES).filter(|&k| batch.contains(k)).count())
+            });
+        });
+    }
+    group.finish();
+}
+
 fn bench_invalidation(c: &mut Criterion) {
     let mut group = c.benchmark_group("invalidation");
     group.sample_size(50);
@@ -534,6 +579,7 @@ fn bench_invalidation(c: &mut Criterion) {
 criterion_group!(
     benches,
     bench_invalidation,
+    bench_caller_order,
     bench_cross_channel,
     bench_graph_construction,
     bench_graph_cycle_checks,
